@@ -1,0 +1,220 @@
+---
+title: "DA5030 Regression"
+author: "Kiefer, Liz"
+date: "Spring 2026"
+output: html_document
+---
+
+
+```{r, Q2_CSVload,  echo = TRUE, warning = FALSE}
+
+df <- read.csv("https://s3.us-east-2.amazonaws.com/artificium.us/datasets/cpu-data.csv", header = FALSE, col.names = c("MYCT", "MbMIN", "MMAX", "CACH", "CHMIN", "CHMAX", "PRP"))
+head(df)
+summary(df)
+str(df)
+
+```
+
+```{r, Q3_NA.vals,  echo = TRUE, warning = FALSE}
+
+num.Rows <- nrow(df)
+num.Cols <- ncol(df)
+
+found <- F
+
+for (c in 1:num.Cols){
+  missing.Values <- which(is.na(df[,c]) | df[,c] == "")
+  num.Missing.Values <- length(missing.Values)
+  if (num.Missing.Values > 0) {
+    print(paste0("Column '", names(df)[c], "' has ", num.Missing.Values, " missing values"))
+    found <- T
+  }
+}
+
+```
+
+```{r, Q4_imputing.missing.vals,  echo = TRUE, warning = FALSE}
+
+# Replaced the missing values with the medians, because it seemed to me the best way to replace two missing values in our data
+
+df$CHMIN[is.na(df$CHMIN)] <- median(df$CHMIN, na.rm = TRUE)
+colSums(is.na(df))
+
+```
+
+```{r, Q5_identifying.outliers,  echo = TRUE, warning = FALSE}
+
+# Making histograms of all my columns. It helps me see my data 
+
+for (col.name in names(df)) {
+  hist(df[[col.name]],
+       main = paste("Histogram of", col.name),
+       xlab = col.name,
+       col = "lightblue",
+       border = "black")
+}
+
+
+# Boxplot 
+
+for (col.name in names(df)) {
+  boxplot(df[[col.name]],
+          main = paste("Boxplot of", col.name),
+          ylab = col.name,
+          col = "lightyellow",
+          border = "black")
+}
+
+# z.score
+check.outliers <- function(df, z.thresh = 3) {
+  for (col.name in names(df)) {
+    x <- df[[col.name]]
+    z <- abs((x - mean(x)) / sd(x))
+    outlier.rows <- which(z > z.thresh)
+    
+    if (length(outlier.rows) > 0) {
+      cat("Column:", col.name, "- outlier rows:", paste(outlier.rows, collapse = ", "), "\n")
+    }
+  }
+}
+
+check.outliers(df, z.thresh = 3)
+
+qqnorm(df$MYCT)
+qqnorm(df$MbMIN)
+qqnorm(df$MMAX)
+qqnorm(df$CACH)
+qqnorm(df$CHMIN)
+qqnorm(df$CHMAX)
+qqnorm(df$PRP)
+
+
+#shapiro wilk test 
+shapiro.test(df$MYCT)
+shapiro.test(df$MbMIN)
+shapiro.test(df$MMAX)
+shapiro.test(df$CACH)
+shapiro.test(df$CHMIN)
+shapiro.test(df$PRP)
+
+# The histogram as well as the Shapiro-wilk test, and box plots show not normal distribution and strong skewness to the right. I decided to keep the outliers. Even thought they are outliers I don't believe they were a mistake and believe that if they are removed it will be detrimental to our model. Since these values correspond to maybe larger hardware or better processing. I think I will use a log to try to fix the skewness rather than remove or replace the data
+```
+Almost none of our features are normally distributed. 
+
+
+```{r, Q6_check.dist,  echo = TRUE, warning = FALSE}
+
+# HUsing a lot below
+df$MYCT <- log(df$MYCT)
+df$MbMIN <- log(df$MbMIN)
+df$MMAX  <- log(df$MMAX)
+df$CACH  <- log(df$CACH + 1)
+df$CHMIN <- log(df$CHMIN + 1)
+df$CHMAX <- log(df$CHMAX + 1)
+df$PRP   <- log(df$PRP)
+
+#This was the best I could get it to without compromising the data
+
+# Checking to see if the distribution improved
+qqnorm(df$MYCT)
+qqnorm(df$MbMIN)
+qqnorm(df$MMAX)
+qqnorm(df$CACH)
+qqnorm(df$CHMIN)
+qqnorm(df$CHMAX)
+qqnorm(df$PRP)
+
+for (col.name in names(df)) {
+  hist(df[[col.name]],
+       main = paste("Histogram of", col.name),
+       xlab = col.name,
+       col = "lightblue",
+       border = "black")
+}
+
+# The distribution looks better, there are defiantly somewhat are a little questionable but I think this data is usable
+```
+
+```{r, Q7_cor.matrix,  echo = TRUE, warning = FALSE}
+
+# Checkin for correlation in features 
+numeric.cols <- sapply(df, is.numeric)
+cor.matrix <- cor(df[numeric.cols])
+cor.matrix
+
+#nothing above 0.8 this is good 
+```
+Murticollinearity happens when two or more predictors are highly correlated. This can undermines the interpretability of the coefficients and it can cause instability in the decision making. Our data does not present multicollinearity. 
+
+You can resolve multicollinearity in a number of ways: by excluding or combining those features, using Principal Component Analysis (PCA), or using ridge regression and scaling features to common scale. 
+
+
+```{r, Q8_plist.dataset,  echo = TRUE, warning = FALSE}
+
+set.seed(123)
+split.data <- sample(1:nrow(df), size = round(0.85 * nrow(df)))
+train.df <- df[split.data, ]
+val.df <- df[-split.data, ]
+
+```
+
+```{r, Q9_all.feats,  echo = TRUE, warning = FALSE}
+
+# All features model
+all.feats.model <- lm(PRP ~ MYCT + MbMIN + MMAX + CACH + CHMIN + CHMAX, data = train.df)
+summary(all.feats.model)
+
+```
+
+```{r, Q9_without.MYCT,  echo = TRUE, warning = FALSE}
+
+# Model with MYCT missing
+no.MYCT.model <- lm(PRP ~ MbMIN + MMAX + CACH + CHMIN + CHMAX, data = train.df)
+summary(no.MYCT.model)
+
+# Histogram shows distribution os normal
+hist(resid(no.MYCT.model), main = "Histogram of Residuals", col = "lightblue")
+
+# Shapiro WIlk test shows data is normal
+shapiro.test(resid(no.MYCT.model))
+
+# Backward elimination is complete: no variables
+
+```
+The distribution seems normal and the p-value high enough to confidently say that the data is normal and the w vlaue is also above the threshold. This model should be good to use for our predictions.
+I believe this regression model is appropriate for use.
+
+```{r, Q10_model.evaluation,  echo = TRUE, warning = FALSE}
+
+#checking our model prediction with validation set. I just wanted to see what it would looked like
+predict(no.MYCT.model, newdata = val.df)
+
+# MSE check
+mse <- mean((df$PRP - predict(no.MYCT.model))^2)
+mse
+
+```
+
+```{r, Q11_pred,  echo = TRUE, warning = FALSE}
+
+# New CPU data
+new.cpu <- data.frame(
+  MbMIN = 262,
+  MMAX = 4000,
+  CACH = 0,
+  CHMIN = 1,
+  CHMAX = 3
+)
+
+# Prediction
+
+predict(no.MYCT.model, newdata = new.cpu)
+
+```
+
+
+```{r, Q12_pred.interval,  echo = TRUE, warning = FALSE}
+
+ predict(no.MYCT.model, newdata = new.cpu, interval = "prediction", level = 0.95)
+
+```
